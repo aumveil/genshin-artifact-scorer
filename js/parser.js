@@ -26,6 +26,55 @@
 
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
+  // ===== 套装名近似纠正（2026-12-15，§8.49）=====
+  // OCR 会把「千岩牢固」读成「干岩牢固」：一个字之差 → 不在套装库 → 启发式把它当未知套装名，
+  // art.set 与角色 sets 不再字面相等 → 情况三（套装件替换散件）**静默降级**为情况一（散件替换）。
+  // 故对「未知套装名」做一次 ≤1 编辑距离的规范名纠正，规则刻意从严（宁可放过、不可错配）。
+
+  /** 套装名归一化（只用于比较，不改展示原名）：全角→半角、去空白与连接符 */
+  function normSetName(s) {
+    return String(s || "")
+      .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[\s·・\-—_]/g, "");
+  }
+
+  /** 编辑距离是否 ≤1（0 = 相同，1 = 替换/增/删一位，2 = 更远）——只判阈值，不做完整 DP */
+  function editDistance(a, b) {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 1) return 2;
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1) ? 1 : 2;
+    const shorter = a.length < b.length ? a : b;
+    const longer = a.length < b.length ? b : a;
+    return shorter.slice(i) === longer.slice(i + 1) ? 1 : 2;
+  }
+
+  /**
+   * 未知套装名 → 库内规范名（≤1 编辑距离）。返回 null 表示不纠正。
+   * 从严三条：
+   *   ① 只比【规范名】（C.SETS + 自定义套装），不拿别名比——别名里有 2 字短名（「千岩」「绝缘」），
+   *      距离 1 会命中一大片，纠错反而制造错误套装；
+   *   ② 规范名归一化后长度 < 3 不参与（两字套名互相太近）；
+   *   ③ **唯一**命中才纠正，并列 → null（保持未知套装，交给用户在录入框确认）。
+   */
+  function fuzzySetName(name, customSets) {
+    const n = normSetName(name);
+    if (n.length < 2) return null;
+    const pool = C.SETS.concat(customSets || []);
+    let hit = null, tie = false;
+    pool.forEach(cand => {
+      if (!cand) return;
+      const cn = normSetName(cand);
+      if (cn.length < 3) return;
+      if (editDistance(n, cn) > 1) return;
+      if (hit === cand) return;            // 同一名在 SETS / customSets 里重复出现，不重复计数
+      if (hit === null) hit = cand;
+      else tie = true;
+    });
+    return (hit && !tie) ? hit : null;
+  }
+
   // 歧义词条：数值词条带 % 时应推断为对应百分比词条（如「攻击力+4.1%」= 攻击力百分比）
   const AMBIG_PCT = {
     "攻击力": "攻击力百分比", "生命值": "生命值百分比", "防御力": "防御力百分比"
@@ -270,6 +319,17 @@
         break;
       }
     }
+    // 4.0.1 套装名近似纠正（2026-12-15，§8.49）：只作用于「走启发式识别出来的未知套装名」——
+    // 已知套装走上面的候选表命中，拿到的永远是规范名。纠正成功 → setUnknown 复位（是真套装件）。
+    let setCorrected = null;
+    if (setUnknown && set) {
+      const fixed = fuzzySetName(set, customSets);
+      if (fixed && fixed !== set) {
+        setCorrected = { from: set, to: fixed };
+        set = fixed;
+        setUnknown = false;
+      }
+    }
     if (!set) warnings.push("未识别到套装，请手动选择");
 
     const substats = [];
@@ -309,6 +369,7 @@
 
     const result = {
       slot, set, setUnknown,      // setUnknown：true = 启发式识别出的新套装（不在内置/自定义列表），需调用方确认
+      setCorrected,               // {from,to} | null：套装名经 ≤1 编辑距离纠正（2026-12-15，§8.49）
       mainStat,
       level: level,               // 可能为 null
       substats: substats.slice(0, 4),

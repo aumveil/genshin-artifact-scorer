@@ -906,6 +906,56 @@ console.log("== 文本识别：连写词条与冒号分隔（2026-10-14 用户�
   assert(!r6.warnings.some(w => w.includes("无法识别副词条片段")), "双重等级：+0 不混入副条段", JSON.stringify(r6.warnings));
 }
 
+console.log("== 文本识别：套装名近似纠正（OCR 千/干 误识，2026-12-15 §8.49）==");
+{
+  // 用户报障原件：同一件 OCR 把「千岩牢固」读成「干岩牢固」→ 情况三静默降级为情况一
+  const t = "勋绩之花\n生之花\n生命值\n717\n+0\n防御力+6.6%\n生命值+4.7%\n元素充能效率+5.2%\n攻击力+16（待激活）\n干岩牢固：（4）";
+  const r = parser.parseArtifactText(t);
+  assert(r.result.set === "千岩牢固", "干岩牢固 → 纠正为 千岩牢固", r.result.set);
+  assert(r.result.setUnknown === false, "纠正后 setUnknown 复位（当真套装件）", String(r.result.setUnknown));
+  assert(r.result.setCorrected && r.result.setCorrected.from === "干岩牢固" && r.result.setCorrected.to === "千岩牢固",
+    "setCorrected 记录原值供 UI 提示", JSON.stringify(r.result.setCorrected));
+  assert(r.result.substats.length === 4 && r.ok, "纠正不污染副词条、不产生警告", JSON.stringify(r.warnings));
+
+  // 编辑距离 2：不纠正（宁可放过、不可错配，保持未知套装交给用户确认）
+  const r2 = parser.parseArtifactText(t.replace("干岩牢固", "干岩劳古"));
+  assert(r2.result.set === "干岩劳古" && r2.result.setUnknown === true && !r2.result.setCorrected,
+    "编辑距离 2 → 不纠正", JSON.stringify({ s: r2.result.set, u: r2.result.setUnknown }));
+
+  // 自定义套装精确命中：不算未知、不触发纠正
+  const r3 = parser.parseArtifactText(t.replace("干岩牢固：（4）", "炉火融炼之心：（4）"), { customSets: ["炉火融炼之心"] });
+  assert(r3.result.set === "炉火融炼之心" && !r3.result.setCorrected && r3.result.setUnknown === false,
+    "自定义套装精确命中：不纠正、非未知", JSON.stringify({ s: r3.result.set, c: r3.result.setCorrected }));
+
+  // 规范名精确命中：无纠正记录（纠正只作用于未知名）
+  const r4 = parser.parseArtifactText(t.replace("干岩牢固", "千岩牢固"));
+  assert(r4.result.set === "千岩牢固" && !r4.result.setCorrected, "规范名精确命中：无纠正记录", JSON.stringify(r4.result.setCorrected));
+
+  // 端到端：纠正后「情况三」不再被降级（对照组用未纠正的错名）
+  const role = {
+    name: "沃雅妮莎", looseSlot: "flower", sets: ["千岩牢固"],
+    effectiveStats: ["生命值", "生命值百分比"], weights: { "生命值": 0.3, "生命值百分比": 1 },
+    erRequirement: null, currentER: null,
+    artifacts: {
+      flower: { slot: "flower", set: "血红之证", mainStat: "生命值", level: 20, substats: [] },
+      plume: { slot: "plume", set: "千岩牢固", mainStat: "攻击力", level: 20, substats: [] },
+      sands: { slot: "sands", set: "千岩牢固", mainStat: "生命值百分比", level: 20, substats: [] },
+      goblet: { slot: "goblet", set: "千岩牢固", mainStat: "生命值百分比", level: 20, substats: [] },
+      circlet: { slot: "circlet", set: "千岩牢固", mainStat: "生命值百分比", level: 20, substats: [] }
+    }
+  };
+  const toArt = res => ({
+    id: "t", slot: res.result.slot, set: res.result.set, mainStat: res.result.mainStat, level: res.result.level,
+    substats: res.result.substats.map(s => ({ stat: s.stat, value: s.value, activated: s.activated }))
+  });
+  const evFix = core.evaluateArtifact(toArt(r), role);
+  assert(evFix.results.some(x => x.isSetSwap), "纠正后：情况三 套装件替换散件 成立", JSON.stringify(evFix.results.map(x => x.case)));
+  const evRaw = parser.parseArtifactText(t.replace("干岩牢固", "干岩劳古"));
+  const evNo = core.evaluateArtifact(toArt(evRaw), role);
+  assert(!evNo.results.some(x => x.isSetSwap) && evNo.results.some(x => x.case === "散件"),
+    "对照（未纠正的错名）：降级为情况一 散件替换", JSON.stringify(evNo.results.map(x => x.case)));
+}
+
 console.log("== 文本识别：多行字段格式（用户样例）==");
 {
   const text = "生之花\n生命值\n717\n★★★★★+0\n暴击率+2.7%·元素精通+23·暴击伤害+5.4%\n·攻击力+4.1%（待激活）角斗士的终幕礼：(4)";

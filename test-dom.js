@@ -1470,6 +1470,62 @@ const path = require("path");
     await new Promise(r => setTimeout(r, 60));
   }
 
+  // ===== OCR 套装名误识（2026-12-15，§8.49）：干岩牢固 → 千岩牢固，不得静默把情况三降级 =====
+  {
+    const orr = App.store.newRole("测试-OCR套装");
+    orr.sets = ["千岩牢固"];
+    orr.looseSlot = "flower";
+    orr.effectiveStats = ["生命值", "生命值百分比"];
+    orr.weights = { "生命值": 0.3, "生命值百分比": 1 };
+    const mkA = (id, slot, set, mainStat) => ({ id, slot, set, mainStat, level: 20, substats: [] });
+    orr.artifacts = {
+      flower: mkA("ock0", "flower", "血红之证", "生命值"),
+      plume: mkA("ock1", "plume", "千岩牢固", "攻击力"),
+      sands: mkA("ock2", "sands", "千岩牢固", "生命值百分比"),
+      goblet: mkA("ock3", "goblet", "千岩牢固", "生命值百分比"),
+      circlet: mkA("ock4", "circlet", "千岩牢固", "生命值百分比")
+    };
+    App.store.updateRole(orr);
+    const d = window.document;
+    d.getElementById("logoBtn").click();
+    await new Promise(r => setTimeout(r, 40));
+    d.getElementById("btnEvaluate").click();          // 评估页（OCR 落点）
+    await new Promise(r => setTimeout(r, 60));
+
+    // 等价于「按热键 → 服务识别 → 桥接推给页面」：只有套装名被读成「干岩牢固」
+    const accepted = App.ui.receiveOcrArtifact({
+      seq: 999,
+      text: "勋绩之花\n生之花\n生命值\n717\n+0\n防御力+6.6%\n生命值+4.7%\n元素充能效率+5.2%\n攻击力+16（待激活）\n干岩牢固：（4）"
+    });
+    await new Promise(r => setTimeout(r, 140));
+
+    const toasts = Array.from(d.querySelectorAll(".toast")).map(t => t.textContent).join(" | ");
+    const okToast = accepted === true && /识别误差/.test(toasts) && /干岩牢固/.test(toasts) && /千岩牢固/.test(toasts);
+    console.log("OCR 套装名纠正：直接进评估 + 纠正提示可见:", okToast ? "✓" : "✗",
+      `(accepted ${accepted} | toast「${toasts.slice(0, 70)}」)`);
+    if (!okToast) process.exitCode = 1;
+
+    const pend = app.querySelector(".pend-card .art-summary");
+    const okPend = !!pend && pend.textContent.includes("千岩牢固") && !pend.textContent.includes("干岩");
+    console.log("OCR 套装名纠正：待评估卡显示规范套装名:", okPend ? "✓" : "✗", pend ? pend.textContent : "无待评估卡");
+    if (!okPend) process.exitCode = 1;
+
+    const row3 = Array.from(app.querySelectorAll(".eval-case.case-3"))
+      .map(g => Array.from(g.querySelectorAll(".eval-row"))
+        .find(r => { const n = r.querySelector(".row-role"); return n && n.textContent === "测试-OCR套装"; }))
+      .find(Boolean);
+    const badge = row3 ? ((row3.querySelector(".row-tag .badge") || {}).textContent || "") : "";
+    const okCase3 = !!row3 && /替换后无散件/.test(badge);
+    console.log("OCR 套装名纠正：归入情况三「套装件替换散件」:", okCase3 ? "✓" : "✗",
+      row3 ? `(徽章「${badge}」)` : "（该角色未出现在组 3）");
+    if (!okCase3) process.exitCode = 1;
+
+    App.store.deleteRole(orr.id);
+    App.store.save();
+    App.ui.render();
+    await new Promise(r => setTimeout(r, 60));
+  }
+
   if (window.__testErrors.length) process.exitCode = 1;
   // 退出码 = 累计断言结果。⚠️ 勿写死 process.exit(0)：那会把上面所有 exitCode = 1 全部吞掉，
   //    令 `node test-dom.js; echo $?` 永远为 0、CI/脚本无法感知失败（2026-10-09 修）。

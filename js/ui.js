@@ -1053,6 +1053,13 @@
       parseResult.innerHTML = "";
       // 警告
       res.warnings.forEach(w => parseResult.appendChild(el("div", "warn", esc(w))));
+      // 套装名近似纠正（2026-12-15，§8.49）：OCR 误识一个字（如「干岩牢固」）被自动纠正时必须可见，
+      // 否则用户看到的评估结论「对」得莫名其妙（套装名被换成了另一个）。
+      if (res.result.setCorrected) {
+        const c = res.result.setCorrected;
+        parseResult.appendChild(el("div", "warn",
+          `套装名疑似识别误差：「${esc(c.from)}」→ 已按「${esc(c.to)}」处理，请核对`));
+      }
 
       const preview = el("div", "eval-case");
       const rows = [
@@ -2438,7 +2445,9 @@
   /** 粘贴文本 → 圣遗物对象（R8）：解析 + 硬校验全过才返回；否则 null（转录入框修正） */
   function parsePastedArtifact(text) {
     let parsed;
-    try { parsed = global.App.parser.parseArtifactText(text); } catch (e) { return null; }
+    // 自定义套装必须传（2026-12-15）：漏传会让自定义套装名被判成「未知套装」，
+    // 与录入框「识别」的结果分叉（同一条文本两个结论）。
+    try { parsed = global.App.parser.parseArtifactText(text, { customSets: store.getCustomSets() }); } catch (e) { return null; }
     const art = parsed && parsed.result;
     if (!parsed || parsed.ok !== true || !art || !art.slot || !Array.isArray(art.substats)) return null;
     art.id = store.genId();
@@ -2912,6 +2921,12 @@
     }
     if (r.setUnknown && r.set) {
       feedback.toast(`套装「${r.set}」不在套装库中，评估按该名称直接处理`, "info", 4200);
+    }
+    // 套装名近似纠正（2026-12-15，§8.49）：OCR 误识一个字（「干岩牢固」→「千岩牢固」）必须让用户看见，
+    // 否则「情况三 → 情况一」这类结论跳变会被误读成"这件不该换"，而不是"名字没认对"。
+    if (r.setCorrected) {
+      feedback.toast(`套装名疑似识别误差：「${r.setCorrected.from}」→「${r.setCorrected.to}」，已按后者评估，请核对`,
+        "warn", 6000);
     }
     return true;
   }
