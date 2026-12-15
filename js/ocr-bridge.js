@@ -16,7 +16,10 @@
   "use strict";
 
   var PORTS = [18080, 18081, 18082];
-  var POLL_MS = 1000;
+  // 轮询间隔直接决定「服务端算完」到「页面出结果」的延迟。
+  // 原本 1000ms ⇒ 平均多等 500ms，这正是用户感到「按完有明显停顿」的主因。
+  // 请求是 localhost + 204 空体，150ms 一次的开销可以忽略。
+  var POLL_MS = 150;
   var HEALTH_TIMEOUT_MS = 1500;
   var START_DELAY_MS = 600;      // 让首屏先渲染完，别抢资源
   var RETRY_MS = 10000;          // 探测失败后的重试间隔（服务可能比网页后启动）

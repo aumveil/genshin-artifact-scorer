@@ -631,10 +631,12 @@ def run_once(cfg: dict, save_debug: bool = True) -> dict:
     paths = {}
     if save_debug and cfg.get("save_frames", True):
         os.makedirs(DEBUG_DIR, exist_ok=True)
-        # 存 JPEG 而非 PNG：整窗图 PNG 单张 2.7MB，JPEG(q85) 约 250KB，差一个数量级
+        # 存 JPEG 而非 PNG（整窗 PNG 单张 2.7MB）。整窗图只用于排查「抓错窗口/布局偏移」，
+        # 半尺寸足够看清，且编码耗时从约 70ms 降到约 30ms —— 这 40ms 在推送前是白等的。
         p_client = os.path.join(DEBUG_DIR, f"{tag}-client.jpg")
         p_panel = os.path.join(DEBUG_DIR, f"{tag}-panel.jpg")
-        client.save(p_client, "JPEG", quality=85)
+        client.resize((client.width // 2, client.height // 2), Image.BILINEAR) \
+              .save(p_client, "JPEG", quality=80)
         panel.save(p_panel, "JPEG", quality=85)
         paths = {"client": p_client, "panel": p_panel}
 
@@ -924,7 +926,10 @@ def main_loop(cfg: dict) -> int:
                         log("收到退出热键")
                         running = False
                 continue
-            time.sleep(0.05)
+            # 热键响应延迟：这里睡多久，按下到手起处理就多等多久（平均 half）。
+            # 用 15ms 换掉原来的 50ms —— 空转成本极低，但能让反馈更跟手。
+            # 注意不要设成 0：纯忙等会吃满一个核，反而拖慢后面的 OCR。
+            time.sleep(0.015)
     except KeyboardInterrupt:
         log("收到中断信号")
     finally:
